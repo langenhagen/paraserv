@@ -84,8 +84,11 @@ finished. Both use this command:
 qtts --temperature 1.6 --prebuffer 0 --voice ~/Dev/barn-claude-jarvis/voices/anna/reference.wav
 ```
 
-The prompt, your echoed input, and Ollama's spinner are not spoken. `ppi` uses
-a pi extension, so thinking, tool calls, and code blocks are not spoken either.
+The prompt, your echoed input, and Ollama's spinner are not spoken. `ppi` uses a
+pi extension, so thinking, tool calls, and code blocks are not spoken either.
+`Ctrl+]` mutes the spoken replies of that `ppi` or `pollama` session; press it
+again to unmute. `pclaude` and `popencode` get their voice from a plugin, so
+`Ctrl+]` does not reach it there.
 `qtts` must be on `PATH`; its output goes to `~/.cache/paraserv/ollama-tts.log`
 and `~/.cache/paraserv/pi-tts.log` on macOS, and to the matching files under
 `$XDG_RUNTIME_DIR/paraserv/` on Linux.
@@ -93,6 +96,7 @@ and `~/.cache/paraserv/pi-tts.log` on macOS, and to the matching files under
 | Key or word      | Effect                                               |
 | ---------------- | ---------------------------------------------------- |
 | `Ctrl+\`         | Pause or resume listening in this wrapper session.   |
+| `Ctrl+]`         | Mute or unmute spoken replies (`ppi`, `pollama`).    |
 | "roger"          | Submit the spoken message right away.                |
 | "hold it"        | Wait for more speech before submitting.              |
 | "clear message"  | Clear the whole message.                             |

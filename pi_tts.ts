@@ -3,8 +3,9 @@
  *
  * ppi.py loads this extension with `pi -e`. It speaks each finalized assistant
  * message with one qtts process, skipping thinking, tool calls, code blocks,
- * and markdown markers. Text deltas are not spoken as they arrive. The qtts
- * log is STATE_DIR/pi-tts.log.
+ * and markdown markers. Text deltas are not spoken as they arrive. SIGUSR2 from
+ * ppi.py mutes or unmutes the voice of this pi process; muting runs
+ * `qtts --stop-playback`. The qtts log is STATE_DIR/pi-tts.log.
  */
 
 import { spawn } from "node:child_process";
@@ -44,6 +45,7 @@ export default function (pi) {
     let child = null;
     let inCodeBlock = false;
     let disabled = false;
+    let muted = false;
 
     function log(message) {
         try {
@@ -90,7 +92,7 @@ export default function (pi) {
     }
 
     function speak(line) {
-        if (inCodeBlock) return;
+        if (inCodeBlock || muted) return;
         const text = toProse(line);
         if (!text) return;
         start();
@@ -132,6 +134,13 @@ export default function (pi) {
         log(`speaking final reply (${text.length} chars)`);
         speakFinalText(text);
         finish();
+    });
+
+    process.on("SIGUSR2", () => {
+        muted = !muted;
+        if (!muted) return;
+        finish();
+        spawn("qtts", ["--stop-playback"], { stdio: "ignore" });
     });
 
     pi.on("session_shutdown", () => finish());

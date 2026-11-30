@@ -7,6 +7,7 @@ socket STATE_DIR/inject-<pid>.sock into Ollama's prompt field; "\r" submits.
 Each assistant reply is also piped to qtts and read aloud.
 
 Ctrl+\ pauses or resumes the listener for all wrapper sessions.
+Ctrl+] mutes or unmutes the spoken replies of this pollama session only.
 
 Usage:
 
@@ -25,6 +26,13 @@ from pty_agent import run
 if __name__ == "__main__":
     speaker = ResponseSpeaker()
     try:
-        sys.exit(run("ollama", "pollama", speaker))
+        sys.exit(
+            run(
+                "ollama",
+                "pollama",
+                speaker,
+                on_voice_key=lambda _pid: speaker.toggle_mute(),
+            ),
+        )
     finally:
         speaker.close()

@@ -3,7 +3,8 @@ r"""Speak Ollama's assistant replies with qtts.
 A pollama wrapper passes each chunk of the CLI's output to ResponseSpeaker.
 It drops the prompt, the echoed input, and terminal control sequences, then
 streams each line of the assistant's reply to one qtts process. Starting the
-next reply cancels the previous speech through qtts.
+next reply cancels the previous speech through qtts. While muted, nothing is
+sent to qtts.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ QTTS_COMMAND: Sequence[str] = (
     "--voice",
     str(VOICE_PATH),
 )
+STOP_PLAYBACK_COMMAND: Sequence[str] = ("qtts", "--stop-playback")
+STOP_PLAYBACK_TIMEOUT_S = 5.0
 QTTS_LOG_PATH = STATE_DIR / "ollama-tts.log"
 
 PROMPT = ">>>"
@@ -75,6 +78,7 @@ class ResponseSpeaker:  # pylint: disable=too-many-instance-attributes
         self._log_file: IO[str] | None = None
         self._finished: list[subprocess.Popen[str]] = []
         self._disabled = False
+        self._muted = False
 
     def _finish_response(self) -> None:
         """Close the current reply's text stream and reset reply state."""
@@ -90,6 +94,20 @@ class ResponseSpeaker:  # pylint: disable=too-many-instance-attributes
             self._finished.append(process)
         if log_file is not None:
             log_file.close()
+
+    def toggle_mute(self) -> None:
+        """Mute or unmute the spoken replies; muting stops the current speech."""
+        self._muted = not self._muted
+        if self._muted:
+            self._finish_response()
+            subprocess.run(  # noqa: S603  # nosec B603
+                STOP_PLAYBACK_COMMAND,
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=STOP_PLAYBACK_TIMEOUT_S,
+            )
 
     def close(self) -> None:
         """End any open reply and reap finished qtts processes."""
@@ -123,7 +141,9 @@ class ResponseSpeaker:  # pylint: disable=too-many-instance-attributes
         self._log_file = log_file
 
     def _speak(self, text: str) -> None:
-        """Send one line of reply text to qtts."""
+        """Send one line of reply text to qtts unless the voice is muted."""
+        if self._muted:
+            return
         if self._process is None:
             self._start_process()
         if self._process is None or self._process.stdin is None:

@@ -9,6 +9,8 @@ microphone listener (listener.py) in the background if it is not running.
 
 Ctrl+\ pauses or resumes the listener for this wrapper only: it creates or
 removes STATE_DIR/inject-<pid>.paused and does not reach the CLI.
+With on_voice_key given, Ctrl+] calls it with the CLI's pid and does not reach
+the CLI; the callback decides what muting means for that CLI.
 
 The pclaude.py, popencode.py, pollama.py, and ppi.py entry points call run();
 command-line arguments are passed to the wrapped command unchanged. Extra
@@ -31,6 +33,7 @@ import sys
 import termios
 import tty
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -53,6 +56,8 @@ INJECT_READ_TIMEOUT_S = 1.0
 # Ctrl+\ as a plain control byte, and as the CSI u sequence that terminals and
 # tmux send instead once the wrapped CLI turns on extended key reporting.
 PAUSE_KEYS = (b"\x1c", b"\x1b[92;5u")
+# Ctrl+] in the same two encodings.
+VOICE_KEYS = (b"\x1d", b"\x1b[93;5u")
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -90,6 +95,15 @@ def _take_pause_keys(data: bytes, marker: Path) -> bytes:
     return data
 
 
+def _take_voice_keys(data: bytes, on_voice_key: Callable[[], None]) -> bytes:
+    """Call on_voice_key once per Ctrl+] in data; return data without them."""
+    for key in VOICE_KEYS:
+        for _ in range(data.count(key)):
+            on_voice_key()
+        data = data.replace(key, b"")
+    return data
+
+
 def _read_inject(server: socket.socket) -> bytes:
     """Accept one inject connection and return everything it sent."""
     conn, _ = server.accept()
@@ -107,6 +121,7 @@ def _relay(
     server: socket.socket,
     output_filter: Callable[[bytes], None] | None,
     marker: Path,
+    on_voice_key: Callable[[], None] | None,
 ) -> None:
     """Shuttle bytes between the terminal, the CLI, and the inject socket.
 
@@ -132,7 +147,10 @@ def _relay(
         if stdin_fd in readable:
             data = os.read(stdin_fd, READ_SIZE)
             if data:
-                _write_all(master_fd, _take_pause_keys(data, marker))
+                data = _take_pause_keys(data, marker)
+                if on_voice_key is not None:
+                    data = _take_voice_keys(data, on_voice_key)
+                _write_all(master_fd, data)
             else:
                 sources.remove(stdin_fd)
         if server in readable:
@@ -144,8 +162,13 @@ def run(
     name: str,
     output_filter: Callable[[bytes], None] | None = None,
     extra_args: Sequence[str] = (),
+    on_voice_key: Callable[[int], None] | None = None,
 ) -> int:
-    """Run command in a pseudo-terminal and return its exit code."""
+    """Run command in a pseudo-terminal and return its exit code.
+
+    on_voice_key is called with the CLI's pid on every Ctrl+] to mute or unmute
+    its spoken replies.
+    """
     if not sys.stdin.isatty():
         sys.exit(f"{name}: standard input must be a terminal")
     stdin_fd = sys.stdin.fileno()
@@ -178,7 +201,13 @@ def run(
     signal.signal(signal.SIGWINCH, forward_window_size)
     saved_mode = tty.setraw(stdin_fd)
     try:
-        _relay(master_fd, server, output_filter, marker)
+        _relay(
+            master_fd,
+            server,
+            output_filter,
+            marker,
+            None if on_voice_key is None else partial(on_voice_key, pid),
+        )
     finally:
         termios.tcsetattr(stdin_fd, termios.TCSADRAIN, saved_mode)
         server.close()
