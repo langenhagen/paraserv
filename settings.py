@@ -32,6 +32,8 @@ CLEAR_PHRASE: str                            # Final phrase clears prompt field.
 PAUSE_PHRASE: str                            # Final phrase pauses listening.
 SUBMIT_DELAY_S: float                        # Delay before emulated Enter.
 SUBMIT_SOUND: str | None                     # Emulated Enter sound; None off.
+HOLD_SOUND: str | None                       # Hold phrase sound; None off.
+CLEAR_SOUND: str | None                      # Clear phrase sound; None off.
 POLL_MS: int                                 # Microphone polling interval, ms.
 PARTIAL_SECONDS: float                       # Provisional transcript interval.
 REPLACEMENTS: dict[str, str]                 # Spoken phrase replacements.

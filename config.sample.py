@@ -84,7 +84,17 @@ SUBMIT_DELAY_S: float = 0.1
 # either from SUBMIT_KEYWORD or after SUBMIT_SILENCE_MS. Set to a path to an
 # audio file, or to None to play no sound. Relative paths are resolved from the
 # repository directory.
-SUBMIT_SOUND: str | None = "sounds/submit.mp3"
+SUBMIT_SOUND: str | None = "sounds/submit.wav"
+
+# Listener setting. Sound played when a turn ends with HOLD_PHRASE. Set to a
+# path to an audio file, or to None to play no sound. Relative paths are
+# resolved from the repository directory.
+HOLD_SOUND: str | None = "sounds/hold.wav"
+
+# Listener setting. Sound played when a turn ends with CLEAR_PHRASE. Set to a
+# path to an audio file, or to None to play no sound. Relative paths are
+# resolved from the repository directory.
+CLEAR_SOUND: str | None = "sounds/clear.wav"
 
 # Listener setting. Microphone polling interval.
 POLL_MS: int = 150

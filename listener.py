@@ -9,6 +9,8 @@ otherwise after settings.SUBMIT_SILENCE_MS of silence, unless the last turn ends
 with settings.HOLD_PHRASE. Neither the keyword nor the phrase is sent to the CLI.
 A turn that ends with settings.CLEAR_PHRASE clears the whole prompt field with
 Ctrl+U instead.
+Enter, hold, and clear each play their sound (settings.SUBMIT_SOUND,
+settings.HOLD_SOUND, settings.CLEAR_SOUND) when configured.
 
 Two settings ignore short utterances. settings.MIN_SPEECH_MS drops a turn with
 too little speech before transcription (vad.py), so nothing is typed.
@@ -162,16 +164,18 @@ def _send(data: bytes) -> bool:
     return True
 
 
-def _play_submit_sound() -> None:
-    """Play the configured submit sound, if any, without blocking submission."""
-    sound = settings.SUBMIT_SOUND
+def _play_sound(sound: str | None, name: str) -> None:
+    """Play a configured sound file, if any, without blocking the listener.
+
+    name is the setting's name, used in log messages.
+    """
     if not sound:
         return
     sound_path = Path(sound).expanduser()
     if not sound_path.is_absolute():
         sound_path = Path(__file__).resolve().parent / sound_path
     if not sound_path.is_file():
-        logger.warning("submit sound not found: %s", sound_path)
+        logger.warning("%s not found: %s", name, sound_path)
         return
 
     if sys.platform == "darwin":
@@ -187,7 +191,7 @@ def _play_submit_sound() -> None:
                 command = [player, *args]
                 break
         else:
-            logger.warning("no audio player found for submit sound: %s", sound_path)
+            logger.warning("no audio player found for %s: %s", name, sound_path)
             return
 
     try:
@@ -200,12 +204,12 @@ def _play_submit_sound() -> None:
             start_new_session=True,
         )
     except OSError as error:
-        logger.warning("failed to play submit sound %s: %s", sound_path, error)
+        logger.warning("failed to play %s %s: %s", name, sound_path, error)
 
 
 def _send_enter() -> bool:
     """Play the submit sound and send Enter to the newest wrapper."""
-    _play_submit_sound()
+    _play_sound(settings.SUBMIT_SOUND, "SUBMIT_SOUND")
     return _send(b"\r")
 
 
@@ -260,12 +264,15 @@ def _type_turn(
     if settings.CLEAR_PHRASE:
         text, clear_said = _strip_trailing_phrase(text, settings.CLEAR_PHRASE)
         if clear_said:
+            _play_sound(settings.CLEAR_SOUND, "CLEAR_SOUND")
             return _send(CLEAR_PROMPT), None
     submit_said = hold_said = False
     if settings.SUBMIT_KEYWORD:
         text, submit_said = _strip_trailing_phrase(text, settings.SUBMIT_KEYWORD)
     if settings.HOLD_PHRASE and not submit_said:
         text, hold_said = _strip_trailing_phrase(text, settings.HOLD_PHRASE)
+        if hold_said:
+            _play_sound(settings.HOLD_SOUND, "HOLD_SOUND")
     if text and not _send(f"{text} ".encode()):
         return False, None
     if submit_said:
