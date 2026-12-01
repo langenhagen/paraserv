@@ -84,6 +84,9 @@ finished. Both use this command:
 qtts --temperature 1.6 --prebuffer 0 --voice ~/Dev/barn-claude-jarvis/voices/anna/reference.wav
 ```
 
+The voice settings are hard-coded in `pi_tts.ts` (`ppi`) and `ollama_tts.py`
+(`pollama`); change them in both files.
+
 The prompt, your echoed input, and Ollama's spinner are not spoken. `ppi` uses a
 pi extension, so thinking, tool calls, and code blocks are not spoken either.
 `Ctrl+]` mutes the spoken replies of that `ppi` or `pollama` session; press it
