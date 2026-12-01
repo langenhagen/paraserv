@@ -139,6 +139,10 @@ REPLACEMENTS: dict[str, str] = {
     "cloud haiku": "Claude Haiku",
     "cloud hiq": "Claude Haiku",
     "cloud conversation": "Claude conversation",
+    # Command phrases that Parakeet mishears. They apply before the phrases
+    # are matched.
+    "clear massage": "clear message",
+    "ClearMessage": "clear message",
     # Version numbers that Parakeet spells out.
     "v two": "V2",
     "v three": "V3",

@@ -131,7 +131,9 @@ last words of your message. Press `Ctrl+\` to resume. Change the phrase via
 
 All settings live in `config.py`: timings, phrases, `REPLACEMENTS`, and
 `KEYPHRASES`. `REPLACEMENTS` deletes fillers and fixes words that Parakeet
-writes wrongly, as `"heard" = "replacement"` lines.
+writes wrongly, as `"heard" = "replacement"` lines. They run before the submit
+keyword and the hold, clear, and pause phrases are matched, so they also fix a
+phrase that Parakeet mishears, for example `"clear massage": "clear message"`.
 
 Put your own spoken commands in `KEYPHRASES` too. Define zero-argument action
 functions and map a phrase to each function; `config.sample.py` has an example.
