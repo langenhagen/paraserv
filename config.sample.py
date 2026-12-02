@@ -104,6 +104,9 @@ POLL_MS: int = 150
 # replaced at the pause by the final one. 0 disables provisional transcripts.
 PARTIAL_SECONDS: float = 1.0
 
+# Escape key, sent by the stop-request phrases to interrupt the running request.
+ESC: str = "\x1b"
+
 # Listener setting. Replace phrases in each turn before it is typed, as
 # "heard": "replacement". Whole words, any case, all languages. Longest first,
 # shorter entries even fix longer ones' output, but not vice versa. "" deletes.
@@ -154,6 +157,17 @@ REPLACEMENTS: dict[str, str] = {
     "please compact the session.": "/compact",
     "kompakt session": "/compact",
     "kompakt session.": "/compact",
+    "bitte stopp den request": ESC,
+    "bitte stopp den request.": ESC,
+    "p stop request": ESC,
+    "p stop request.": ESC,
+    "please stop request": ESC,
+    "please stop request.": ESC,
+    "please stop the request": ESC,
+    "please stop the request.": ESC,
+    "please drop the request": ESC,
+    "please drop the request.": ESC,
+    "please stop them request": ESC,
     # Version numbers that Parakeet spells out.
     "v two": "V2",
     "v three": "V3",
