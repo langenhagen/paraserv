@@ -162,9 +162,10 @@ def turn_fixture(monkeypatch):
         monkeypatch.setattr(settings, name, value)
     record: dict[str, Any] = {"sent": [], "sounds": [], "running": True}
 
-    def fake_send(data: bytes) -> bool:
+    def fake_send(data: bytes) -> None:
         record["sent"].append(data)
-        return record["running"]
+        if not record["running"]:
+            raise listener.NoWrapperError
 
     monkeypatch.setattr(listener, "_send", fake_send)
     monkeypatch.setattr(
@@ -178,20 +179,20 @@ def turn_fixture(monkeypatch):
 
 def test_type_turn_clear_phrase(turn) -> None:
     """Type turn clear phrase."""
-    assert listener._type_turn("Fix it clear message", 10.0, None) == (True, None)
+    assert listener._type_turn("Fix it clear message", 10.0, None) is None
     assert turn["sent"] == [listener.CLEAR_PROMPT]
     assert turn["sounds"] == ["CLEAR_SOUND"]
 
 
 def test_type_turn_submit_keyword(turn) -> None:
     """Type turn submit keyword."""
-    assert listener._type_turn("Fix it, roger.", 10.0, None) == (True, None)
+    assert listener._type_turn("Fix it, roger.", 10.0, None) is None
     assert turn["sent"] == [b"Fix it ", b"\r"]
 
 
 def test_type_turn_hold_phrase_blocks_submit(turn) -> None:
     """Type turn hold phrase blocks submit."""
-    assert listener._type_turn("Fix the bug hold it", 10.0, None) == (True, None)
+    assert listener._type_turn("Fix the bug hold it", 10.0, None) is None
     assert turn["sent"] == [b"Fix the bug "]
     assert turn["sounds"] == ["HOLD_SOUND"]
 
@@ -199,32 +200,33 @@ def test_type_turn_hold_phrase_blocks_submit(turn) -> None:
 @pytest.mark.usefixtures("turn")
 def test_type_turn_short_text_no_due() -> None:
     """Type turn short text no due."""
-    assert listener._type_turn("Okay.", 10.0, None) == (True, None)
+    assert listener._type_turn("Okay.", 10.0, None) is None
 
 
 @pytest.mark.usefixtures("turn")
 def test_type_turn_short_text_joins_pending_due() -> None:
     """Type turn short text joins pending due."""
-    assert listener._type_turn("Okay.", 10.0, 5.0) == (True, 12.0)
+    assert listener._type_turn("Okay.", 10.0, 5.0) == 12.0
 
 
 @pytest.mark.usefixtures("turn")
 def test_type_turn_long_text_sets_due() -> None:
     """Type turn long text sets due."""
-    assert listener._type_turn("Please fix the bug.", 10.0, None) == (True, 12.0)
+    assert listener._type_turn("Please fix the bug.", 10.0, None) == 12.0
 
 
 @pytest.mark.usefixtures("turn")
 def test_type_turn_silence_zero_no_due(monkeypatch) -> None:
     """Type turn silence zero no due."""
     monkeypatch.setattr(settings, "SUBMIT_SILENCE_MS", 0)
-    assert listener._type_turn("Please fix the bug.", 10.0, None) == (True, None)
+    assert listener._type_turn("Please fix the bug.", 10.0, None) is None
 
 
 def test_type_turn_no_wrapper(turn) -> None:
     """Type turn no wrapper."""
     turn["running"] = False
-    assert listener._type_turn("Please fix the bug.", 10.0, None) == (False, None)
+    with pytest.raises(listener.NoWrapperError):
+        listener._type_turn("Please fix the bug.", 10.0, None)
 
 
 # --- inject sockets ---
@@ -257,7 +259,7 @@ def test_connect_newest_skips_and_removes_stale(make_inject) -> None:
 def test_send_delivers_bytes(make_inject) -> None:
     """Send delivers bytes."""
     server = make_inject(1)
-    assert listener._send(b"hello") is True
+    listener._send(b"hello")
     conn, _ = server.accept()
     with conn:
         assert conn.recv(100) == b"hello"
@@ -265,7 +267,8 @@ def test_send_delivers_bytes(make_inject) -> None:
 
 def test_send_without_sockets() -> None:
     """Send without sockets."""
-    assert listener._send(b"hello") is False
+    with pytest.raises(listener.NoWrapperError):
+        listener._send(b"hello")
 
 
 def test_active_paused_path(make_inject) -> None:

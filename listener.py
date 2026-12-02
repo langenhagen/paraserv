@@ -106,6 +106,10 @@ CONFIG_PATH = settings.CONFIG_PATH
 logger = logging.getLogger("paraserv-listener")
 
 
+class NoWrapperError(Exception):
+    """No wrapper accepts connections anymore, so the listener has nothing to type into."""
+
+
 def _connect_inject(path: Path) -> socket.socket | None:
     """Connect to a wrapper inject socket; remove it and return None if stale."""
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -147,14 +151,12 @@ def _connect_newest_inject() -> socket.socket | None:
     return None
 
 
-def _send(data: bytes) -> bool:
-    """Send data to the newest wrapper; return False if none is running."""
-    sock = _connect_newest_inject()
-    if sock is None:
-        return False
+def _send(data: bytes) -> None:
+    """Send data to the newest wrapper; raise NoWrapperError if none is running."""
+    if (sock := _connect_newest_inject()) is None:
+        raise NoWrapperError
     with sock:
         sock.sendall(data)
-    return True
 
 
 def _play_sound(sound: str | None, name: str) -> None:
@@ -193,10 +195,10 @@ def _play_sound(sound: str | None, name: str) -> None:
         logger.warning("failed to play %s %s: %s", name, sound_path, error)
 
 
-def _send_enter() -> bool:
+def _send_enter() -> None:
     """Play the submit sound and send Enter to the newest wrapper."""
     _play_sound(settings.SUBMIT_SOUND, "SUBMIT_SOUND")
-    return _send(b"\r")
+    _send(b"\r")
 
 
 def _apply_replacements(text: str) -> str:
@@ -239,17 +241,18 @@ def _type_turn(
     text: str,
     turn_end: float,
     enter_due: float | None,
-) -> tuple[bool, float | None]:
+) -> float | None:
     """Type a finished turn into the newest wrapper and decide when Enter follows.
 
-    Return False first if no wrapper is running. Return as second value when to
-    press Enter for the typed text, or None if nothing waits for Enter.
+    Return when to press Enter for the typed text, or None if nothing waits for
+    Enter. Raise NoWrapperError if no wrapper is running.
     """
     if settings.CLEAR_PHRASE:
         text, clear_said = _strip_trailing_phrase(text, settings.CLEAR_PHRASE)
         if clear_said:
             _play_sound(settings.CLEAR_SOUND, "CLEAR_SOUND")
-            return _send(CLEAR_PROMPT), None
+            _send(CLEAR_PROMPT)
+            return None
     submit_said = hold_said = False
     if settings.SUBMIT_KEYWORD:
         text, submit_said = _strip_trailing_phrase(text, settings.SUBMIT_KEYWORD)
@@ -257,18 +260,19 @@ def _type_turn(
         text, hold_said = _strip_trailing_phrase(text, settings.HOLD_PHRASE)
         if hold_said:
             _play_sound(settings.HOLD_SOUND, "HOLD_SOUND")
-    if text and not _send(f"{text} ".encode()):
-        return False, None
+    if text:
+        _send(f"{text} ".encode())
     if submit_said:
         time.sleep(settings.SUBMIT_DELAY_S)
-        return _send_enter(), None
+        _send_enter()
+        return None
     if hold_said or settings.SUBMIT_SILENCE_MS <= 0:
-        return True, None
+        return None
     # A short turn alone, such as "Okay.", gets no Enter; it joins the Enter of
     # longer text before it that still waits.
     if (text and len(text) >= settings.MIN_SUBMIT_CHARS) or enter_due is not None:
-        return True, turn_end + _submit_wait_s()
-    return True, None
+        return turn_end + _submit_wait_s()
+    return None
 
 
 def _apply_keyphrase(text: str) -> str:
@@ -296,27 +300,28 @@ def _apply_keyphrase(text: str) -> str:
     return text
 
 
-def _clear_partial(shown: str) -> bool:
-    """Backspace over a provisional transcript typed by _update_partial."""
-    return _send(BACKSPACE * len(shown)) if shown else True
-
-
-def _update_partial(shown: str, text: str) -> bool:
+def _update_partial(shown: str, text: str) -> None:
     """Replace a provisional transcript with a new one in a single write."""
-    return _send(BACKSPACE * len(shown) + text.encode())
+    _send(BACKSPACE * len(shown) + text.encode())
 
 
-def _any_session_running() -> bool:
-    """Return whether any wrapper inject socket accepts connections."""
-    sock = _connect_newest_inject()
-    if sock is None:
-        return False
+def _require_wrapper() -> None:
+    """Raise NoWrapperError unless some wrapper inject socket accepts connections."""
+    if (sock := _connect_newest_inject()) is None:
+        raise NoWrapperError
     sock.close()
-    return True
 
 
 def listen() -> None:
     """Record, segment, transcribe, and inject until no wrapper runs anymore."""
+    try:
+        _listen()
+    except NoWrapperError:
+        logger.info("no wrapper running; exiting")
+
+
+def _listen() -> None:
+    """Run the listening loop; raise NoWrapperError once no wrapper runs."""
     segmenter = SpeechSegmenter(
         settings.MIN_SILENCE_MS,
         settings.MAX_SEGMENT_SECONDS,
@@ -342,6 +347,14 @@ def listen() -> None:
             logger.warning("microphone: %s", status)
         with lock:
             pending_chunks.append(indata[:, 0].copy())
+
+    def drop_partial() -> None:
+        """Backspace over the shown provisional transcript and forget it."""
+        nonlocal partial_shown, partial_checked_samples
+        if partial_shown:
+            _update_partial(partial_shown, "")
+        partial_shown = ""
+        partial_checked_samples = 0
 
     with sd.InputStream(
         samplerate=SAMPLE_RATE,
@@ -377,19 +390,11 @@ def listen() -> None:
                 logger.info("paused" if paused else "resumed")
                 if paused:
                     segmenter.flush()  # drop the unfinished turn
-                    if not _clear_partial(partial_shown):
-                        logger.info("no wrapper running; exiting")
-                        return
-                    partial_shown = ""
-                    partial_checked_samples = 0
+                    drop_partial()
             if fresh and not paused:
                 for segment in segmenter.feed(np.concatenate(fresh)):
                     turn_end = time.monotonic()
-                    if not _clear_partial(partial_shown):
-                        logger.info("no wrapper running; exiting")
-                        return
-                    partial_shown = ""
-                    partial_checked_samples = 0
+                    drop_partial()
                     text = _apply_replacements(transcribe(segment))
                     text = _apply_keyphrase(text)
                     logger.info("heard: %r", text)
@@ -399,10 +404,7 @@ def listen() -> None:
                             text,
                             settings.PAUSE_PHRASE,
                         )
-                    running, enter_due = _type_turn(text, turn_end, enter_due)
-                    if not running:
-                        logger.info("no wrapper running; exiting")
-                        return
+                    enter_due = _type_turn(text, turn_end, enter_due)
                     if pause_said:
                         if (paused_file := _active_paused_path()) is not None:
                             paused_file.touch()
@@ -414,11 +416,7 @@ def listen() -> None:
                 current = segmenter.current_segment
                 if current is None and partial_shown:
                     # The segmenter dropped the turn for too little speech.
-                    if not _clear_partial(partial_shown):
-                        logger.info("no wrapper running; exiting")
-                        return
-                    partial_shown = ""
-                    partial_checked_samples = 0
+                    drop_partial()
                 if (
                     not paused
                     and settings.PARTIAL_SECONDS > 0
@@ -428,9 +426,7 @@ def listen() -> None:
                     partial_checked_samples = len(current)
                     partial_text = _apply_replacements(transcribe(current))
                     if partial_text != partial_shown:
-                        if not _update_partial(partial_shown, partial_text):
-                            logger.info("no wrapper running; exiting")
-                            return
+                        _update_partial(partial_shown, partial_text)
                         partial_shown = partial_text
             # Speaking again before enter_due adds the new turn to the same prompt.
             if (
@@ -439,13 +435,9 @@ def listen() -> None:
                 and segmenter.current_segment is None
             ):
                 enter_due = None
-                if not _send_enter():
-                    logger.info("no wrapper running; exiting")
-                    return
+                _send_enter()
             if time.monotonic() >= next_session_check:
-                if not _any_session_running():
-                    logger.info("no wrapper running; exiting")
-                    return
+                _require_wrapper()
                 next_session_check = time.monotonic() + SESSION_CHECK_INTERVAL_S
 
 
