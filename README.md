@@ -18,6 +18,7 @@ The project is structured as follows:
 ```
 .
 ├── autostart/              Optional launchd agent and systemd user service for the server.
+├── CLAUDE.md               Short orientation for coding agents.
 ├── config.py               Personal settings; gitignored, reloaded on save.
 ├── config.sample.py        Documented template for config.py.
 ├── LICENSE                 License definition.
