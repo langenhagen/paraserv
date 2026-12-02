@@ -40,6 +40,7 @@ The project is structured as follows:
 ├── pyproject.toml          Project metadata and dependencies.
 ├── README.md               You are here now.
 ├── settings.py             Loads config.py; the programs read settings.*.
+├── tests/                  pytest unit and integration tests
 └── vad.py                  Cuts the microphone stream into spoken turns with Silero VAD.
 ```
 
@@ -73,7 +74,13 @@ pollama run qwen3.5:9b                                      # run Ollama with sp
 .venv/bin/python parakeet_client.py x.wav                   # transcribe a 16 kHz mono 16-bit WAV file
 .venv/bin/python parakeet_client.py --stop-server           # stop the server and free its memory
 printf 'hello' | nc -U ~/.cache/paraserv/inject-<pid>.sock  # type into the newest wrapper without voice
+
+uv run pytest                                               # run the tests; no microphone, model, or config.py needed
 ```
+
+The tests use their own temporary state directory and fake transcriber, so a
+running server, listener, or wrapper does not need to be stopped and is not
+affected.
 
 In `pclaude`, `popencode`, `ppi`, or `pollama`, speak and pause. Each spoken turn
 appears in the prompt field of the wrapper you started most recently.

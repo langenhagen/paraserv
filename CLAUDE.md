@@ -55,7 +55,9 @@ Entries are new or already in the "Suggested by AI agents" block:
 ## Commands
 
 - `uv sync` sets up `.venv` (Python 3.14).
-- There are no tests. Check with `rf` and `l3` on touched files.
+- `uv sync` also installs pytest. Run `uv run pytest`; the tests
+  need no microphone, model, or `config.py` (`tests/conftest.py` stubs
+  `settings` from `config.sample.py` and redirects the state directory).
 
 ## Maintenance
 
