@@ -104,9 +104,9 @@ POLL_MS: int = 150
 # replaced at the pause by the final one. 0 disables provisional transcripts.
 PARTIAL_SECONDS: float = 1.0
 
-# Listener setting. Phrases to replace in each turn before it is typed, as
-# "heard": "replacement". Whole words, any case. An empty replacement deletes
-# the phrase. Every entry applies to every language.
+# Listener setting. Replace phrases in each turn before it is typed, as
+# "heard": "replacement". Whole words, any case, all languages. Longest first,
+# shorter entries even fix longer ones' output, but not vice versa. "" deletes.
 REPLACEMENTS: dict[str, str] = {
     # Fillers.
     "hmm": "",
