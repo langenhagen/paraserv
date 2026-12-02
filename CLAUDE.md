@@ -14,6 +14,8 @@ the text into the CLI's prompt field. `pclaude`, `popencode`, `ppi`, and
 
 - `config.py` is gitignored; the listener reloads it on save. A new setting
   goes into `config.sample.py` and into the declarations in `settings.py`.
+- Changing the value of an existing setting: edit only `config.py`.
+  `config.sample.py` keeps the committed default, unless the user says otherwise.
 - The qtts voice settings exist twice: `pi_tts.ts` and `ollama_tts.py`.
   Change both.
 - State (sockets, lock files, logs) lives in `~/.cache/paraserv/` on macOS and
