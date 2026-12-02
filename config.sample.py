@@ -143,6 +143,17 @@ REPLACEMENTS: dict[str, str] = {
     # are matched.
     "clear massage": "clear message",
     "ClearMessage": "clear message",
+    # Spoken phrases that become slash commands.
+    "please clear session": "/clear",
+    "please clear session.": "/clear",
+    "please clear the session": "/clear",
+    "please clear the session.": "/clear",
+    "please compact session": "/compact",
+    "please compact session.": "/compact",
+    "please compact the session": "/compact",
+    "please compact the session.": "/compact",
+    "kompakt session": "/compact",
+    "kompakt session.": "/compact",
     # Version numbers that Parakeet spells out.
     "v two": "V2",
     "v three": "V3",
