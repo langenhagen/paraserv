@@ -14,12 +14,11 @@ Usage:
     parakeet_client.py --help          show help
 """
 
-# CLI output is intentional; the server command uses a fixed local script.
-# ruff: noqa: T201, S603
+# CLI output is intentional.
+# ruff: noqa: T201
 
 import argparse
 import socket
-import subprocess  # nosec B404
 import sys
 import time
 import wave
@@ -35,6 +34,7 @@ from paraserv_protocol import (
     ensure_state_dir,
     read_frame,
     send_frame,
+    spawn_detached,
 )
 
 SERVER_SCRIPT = Path(__file__).resolve().parent / "parakeet_server.py"
@@ -54,26 +54,14 @@ def _connect() -> socket.socket:
     return sock
 
 
-def _start_server() -> subprocess.Popen[bytes]:
-    """Start the server detached from this terminal, logging to SERVER_LOG_PATH."""
-    ensure_state_dir()
-    print(f"paraserv: starting server, log: {SERVER_LOG_PATH}", file=sys.stderr)
-    with SERVER_LOG_PATH.open("ab") as log_file:
-        return subprocess.Popen(  # nosec B603
-            [sys.executable, str(SERVER_SCRIPT)],
-            stdin=subprocess.DEVNULL,
-            stdout=log_file,
-            stderr=log_file,
-            start_new_session=True,  # Ctrl-C in this terminal must not reach the server
-        )
-
-
 def connect_or_start_server() -> socket.socket:
     """Connect to the running server, starting it first if necessary."""
     with suppress(FileNotFoundError, ConnectionRefusedError):
         return _connect()
 
-    server_process = _start_server()
+    ensure_state_dir()
+    print(f"paraserv: starting server, log: {SERVER_LOG_PATH}", file=sys.stderr)
+    server_process = spawn_detached(SERVER_SCRIPT, SERVER_LOG_PATH)
     deadline = time.monotonic() + STARTUP_TIMEOUT_S
     while True:
         with suppress(FileNotFoundError, ConnectionRefusedError):

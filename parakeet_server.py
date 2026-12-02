@@ -23,7 +23,6 @@ Stop the server with:
 # ruff: noqa: PLC0415
 # pylint: disable=import-outside-toplevel
 
-import fcntl
 import logging
 import signal
 import socketserver
@@ -32,7 +31,7 @@ import typing
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import IO, cast
+from typing import cast
 
 import numpy as np
 
@@ -42,6 +41,7 @@ from paraserv_protocol import (
     SERVER_LOCK_PATH,
     SERVER_LOG_PATH,
     SERVER_SOCKET_PATH,
+    acquire_single_instance_lock,
     ensure_state_dir,
     read_frame,
     send_frame,
@@ -148,20 +148,6 @@ class ParakeetServer(socketserver.UnixStreamServer):
         self.stop_requested = False
 
 
-def _acquire_single_instance_lock() -> IO[str] | None:
-    """Return the locked lock file, or None if another server holds the lock.
-
-    The caller must keep the returned file object open for the server's lifetime.
-    """
-    lock_file = SERVER_LOCK_PATH.open("w")  # stays open to hold the lock
-    try:
-        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock_file.close()
-        return None
-    return lock_file
-
-
 def _raise_keyboard_interrupt(_signum: int, _frame: object) -> None:
     """Turn SIGTERM into the same clean shutdown path as Ctrl-C."""
     raise KeyboardInterrupt
@@ -175,7 +161,7 @@ def main() -> None:
         stream=sys.stderr,
     )
     ensure_state_dir()
-    lock_file = _acquire_single_instance_lock()
+    lock_file = acquire_single_instance_lock(SERVER_LOCK_PATH)
     if lock_file is None:
         logger.info("another parakeet server is already running; exiting")
         return

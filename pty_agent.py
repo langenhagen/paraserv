@@ -20,15 +20,14 @@ chunk of the CLI's output without changing what the terminal shows.
 
 from __future__ import annotations
 
-# CLI output is intentional; the child commands use fixed local arguments.
-# ruff: noqa: T201, S603, S606
+# CLI output is intentional; the child command uses fixed local arguments.
+# ruff: noqa: T201, S606
 import fcntl
 import os
 import pty
 import select
 import signal
 import socket
-import subprocess  # nosec B404
 import sys
 import termios
 import tty
@@ -42,6 +41,7 @@ from paraserv_protocol import (
     ensure_state_dir,
     inject_socket_path,
     paused_path,
+    spawn_detached,
 )
 
 if TYPE_CHECKING:
@@ -72,15 +72,7 @@ def _start_listener() -> None:
 
     A listener that is already running makes the new one exit right away.
     """
-    with LISTENER_LOG_PATH.open("ab") as log_file:
-        # A with block would wait for the listener; it must stay detached.
-        subprocess.Popen(  # pylint: disable=consider-using-with  # nosec B603
-            [sys.executable, str(LISTENER_SCRIPT)],
-            stdin=subprocess.DEVNULL,
-            stdout=log_file,
-            stderr=log_file,
-            start_new_session=True,  # Ctrl-C in this terminal must not reach it
-        )
+    spawn_detached(LISTENER_SCRIPT, LISTENER_LOG_PATH)
 
 
 def _take_pause_keys(data: bytes, marker: Path) -> bytes:

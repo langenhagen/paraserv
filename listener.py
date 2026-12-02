@@ -49,7 +49,6 @@ Usage:
     listener.py      listen until no wrapper is running anymore
 """
 
-import fcntl
 import logging
 import re
 import shutil
@@ -60,7 +59,6 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import IO
 
 import numpy as np
 import sounddevice as sd
@@ -72,6 +70,7 @@ from paraserv_protocol import (
     LISTENER_LOCK_PATH,
     SAMPLE_RATE,
     STATE_DIR,
+    acquire_single_instance_lock,
     ensure_state_dir,
     paused_path_for_inject,
 )
@@ -97,20 +96,6 @@ CLEAR_PROMPT = b"\x15" * 50
 CONFIG_PATH = settings.CONFIG_PATH
 
 logger = logging.getLogger("paraserv-listener")
-
-
-def _acquire_single_instance_lock() -> IO[str] | None:
-    """Return the locked lock file, or None if another listener holds the lock.
-
-    The caller must keep the returned file object open for the listener's lifetime.
-    """
-    lock_file = LISTENER_LOCK_PATH.open("w")  # stays open to hold the lock
-    try:
-        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock_file.close()
-        return None
-    return lock_file
 
 
 def _connect_inject(path: Path) -> socket.socket | None:
@@ -473,7 +458,7 @@ def main() -> None:
         stream=sys.stderr,
     )
     ensure_state_dir()
-    lock_file = _acquire_single_instance_lock()
+    lock_file = acquire_single_instance_lock(LISTENER_LOCK_PATH)
     if lock_file is None:
         logger.info("another listener is already running; exiting")
         return

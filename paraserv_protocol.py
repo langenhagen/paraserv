@@ -1,4 +1,4 @@
-r"""Shared file locations and message framing for paraserv's programs.
+r"""Shared file locations, process helpers, and message framing for paraserv.
 
 The Parakeet server listens on a Unix domain socket. Every message in both
 directions is one frame:
@@ -28,11 +28,14 @@ that wrapper's marker; the listener marks the active wrapper when it hears
 settings.PAUSE_PHRASE.
 """
 
+import fcntl
 import json
 import os
 import struct
+import subprocess  # nosec B404
+import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import io
@@ -82,6 +85,39 @@ def paused_path_for_inject(socket_path: Path) -> Path:
 def ensure_state_dir() -> None:
     """Create the state directory, readable by the current user only."""
     STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def acquire_single_instance_lock(lock_path: Path) -> IO[str] | None:
+    """Return the locked lock file, or None if another process holds the lock.
+
+    The caller must keep the returned file object open for its lifetime.
+    """
+    lock_file = lock_path.open("w")  # stays open to hold the lock
+    try:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock_file.close()
+        return None
+    return lock_file
+
+
+def spawn_detached(script: Path, log_path: Path) -> subprocess.Popen[bytes]:
+    """Run a Python script in its own session, logging to log_path.
+
+    Ctrl-C in the calling terminal does not reach it, and the caller need not
+    wait for it.
+    """
+    with log_path.open("ab") as log_file:
+        # A with block would wait for the process; it must stay detached.
+        # Fixed local script, no shell and no untrusted arguments.
+        # pylint: disable-next=consider-using-with
+        return subprocess.Popen(  # noqa: S603  # nosec B603
+            [sys.executable, str(script)],
+            stdin=subprocess.DEVNULL,
+            stdout=log_file,
+            stderr=log_file,
+            start_new_session=True,
+        )
 
 
 def send_frame(sock: socket.socket, header: dict[str, Any], audio: bytes = b"") -> None:
