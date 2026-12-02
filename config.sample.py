@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 # download). "gpu": MLX via mlx-audio (2.5 GB download).
 DEVICE: str = "cpu"
 
-# Listener setting. A pause of this length ends a spoken turn and sends it to
-# the active CLI.
+# Listener setting. Silence of this length ends a spoken turn. Only then do the
+# phrases below act. Lower reacts faster; higher keeps room for thinking pauses.
 MIN_SILENCE_MS: int = 1500
 
 # Listener setting. Cut a turn at this length even without a pause.
