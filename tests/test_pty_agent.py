@@ -19,15 +19,23 @@ ROOT = Path(__file__).resolve().parent.parent
 DEADLINE_S = 10.0
 
 
+def _take_pause_keys(data, marker):
+    return pty_agent._take_keys(
+        data,
+        pty_agent.PAUSE_KEYS,
+        lambda: pty_agent._toggle(marker),
+    )
+
+
 def test_take_pause_keys_toggles_per_key_and_strips_both_encodings(tmp_path):
     """Take pause keys toggles per key and strips both encodings."""
     marker = tmp_path / "m.paused"
-    assert pty_agent._take_pause_keys(b"a\x1cb", marker) == b"ab"
+    assert _take_pause_keys(b"a\x1cb", marker) == b"ab"
     assert marker.exists()
-    assert pty_agent._take_pause_keys(b"\x1b[92;5u", marker) == b""
+    assert _take_pause_keys(b"\x1b[92;5u", marker) == b""
     assert not marker.exists()
     # two keys in one chunk cancel out
-    assert pty_agent._take_pause_keys(b"x\x1c\x1b[92;5uy", marker) == b"xy"
+    assert _take_pause_keys(b"x\x1c\x1b[92;5uy", marker) == b"xy"
     assert not marker.exists()
 
 
@@ -35,7 +43,8 @@ def test_take_voice_keys_calls_back_per_key_and_strips_them():
     """Take voice keys calls back per key and strips them."""
     calls = []
     data = b"a\x1db\x1b[93;5uc\x1d"
-    assert pty_agent._take_voice_keys(data, lambda: calls.append(1)) == b"abc"
+    keys = pty_agent.VOICE_KEYS
+    assert pty_agent._take_keys(data, keys, lambda: calls.append(1)) == b"abc"
     assert len(calls) == 3
 
 

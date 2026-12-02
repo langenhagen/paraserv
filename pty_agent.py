@@ -75,25 +75,21 @@ def _start_listener() -> None:
     spawn_detached(LISTENER_SCRIPT, LISTENER_LOG_PATH)
 
 
-def _take_pause_keys(data: bytes, marker: Path) -> bytes:
-    r"""Toggle this wrapper's pause once per Ctrl+\ in data; return data without them."""
-    for key in PAUSE_KEYS:
+def _take_keys(data: bytes, keys: Sequence[bytes], on_key: Callable[[], None]) -> bytes:
+    """Call on_key once per occurrence of a key in data; return data without them."""
+    for key in keys:
         for _ in range(data.count(key)):
-            if marker.exists():
-                marker.unlink()
-            else:
-                marker.touch()
+            on_key()
         data = data.replace(key, b"")
     return data
 
 
-def _take_voice_keys(data: bytes, on_voice_key: Callable[[], None]) -> bytes:
-    """Call on_voice_key once per Ctrl+] in data; return data without them."""
-    for key in VOICE_KEYS:
-        for _ in range(data.count(key)):
-            on_voice_key()
-        data = data.replace(key, b"")
-    return data
+def _toggle(marker: Path) -> None:
+    """Create the marker file, or remove it if it exists."""
+    if marker.exists():
+        marker.unlink()
+    else:
+        marker.touch()
 
 
 def _read_inject(server: socket.socket) -> bytes:
@@ -139,9 +135,9 @@ def _relay(
         if stdin_fd in readable:
             data = os.read(stdin_fd, READ_SIZE)
             if data:
-                data = _take_pause_keys(data, marker)
+                data = _take_keys(data, PAUSE_KEYS, partial(_toggle, marker))
                 if on_voice_key is not None:
-                    data = _take_voice_keys(data, on_voice_key)
+                    data = _take_keys(data, VOICE_KEYS, on_voice_key)
                 _write_all(master_fd, data)
             else:
                 sources.remove(stdin_fd)

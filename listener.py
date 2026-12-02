@@ -93,6 +93,14 @@ BACKSPACE = b"\x7f"
 # paste.
 CLEAR_PROMPT = b"\x15" * 50
 
+# Linux sound players in order of preference, with their quiet-mode flags.
+LINUX_PLAYERS = {
+    "paplay": [],
+    "pw-play": [],
+    "aplay": [],
+    "ffplay": ["-nodisp", "-autoexit", "-loglevel", "quiet"],
+}
+
 CONFIG_PATH = settings.CONFIG_PATH
 
 logger = logging.getLogger("paraserv-listener")
@@ -166,18 +174,11 @@ def _play_sound(sound: str | None, name: str) -> None:
     if sys.platform == "darwin":
         command = ["afplay", str(sound_path)]
     else:
-        for player, args in (
-            ("paplay", [str(sound_path)]),
-            ("pw-play", [str(sound_path)]),
-            ("aplay", [str(sound_path)]),
-            ("ffplay", ["-nodisp", "-autoexit", "-loglevel", "quiet", str(sound_path)]),
-        ):
-            if shutil.which(player):
-                command = [player, *args]
-                break
-        else:
+        player = next((name for name in LINUX_PLAYERS if shutil.which(name)), None)
+        if player is None:
             logger.warning("no audio player found for %s: %s", name, sound_path)
             return
+        command = [player, *LINUX_PLAYERS[player], str(sound_path)]
 
     try:
         # Detached fire-and-forget: the listener must not wait for the player.
@@ -208,11 +209,9 @@ def _apply_replacements(text: str) -> str:
     ):
         suffix = "" if replacement else r",?\s*"
         pattern = rf"(?<!\w){re.escape(heard)}(?!\w){suffix}"
-
-        def replace(_match: re.Match[str], value: str = replacement) -> str:
-            return value
-
-        text = re.sub(pattern, replace, text, flags=re.IGNORECASE)
+        # Escape backslashes so re.sub inserts the replacement literally.
+        literal = replacement.replace("\\", r"\\")
+        text = re.sub(pattern, literal, text, flags=re.IGNORECASE)
     return re.sub(r"\s+([,.?!])", r"\1", text).strip()
 
 
