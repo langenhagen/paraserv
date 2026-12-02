@@ -124,10 +124,14 @@ REPLACEMENTS: dict[str, str] = {
     "cloud conversation": "Claude conversation",
     "cloud haiku": "Claude Haiku",
     "cloud hiq": "Claude Haiku",
+    "cloud md": "CLAUDE.md",
     "cloud opus": "Claude Opus",
     "cloud sonnet": "Claude Sonnet",
+    "dldr": "tldr",
+    "dot files": "dotfiles",
     "gitcommit": "git commit",
     "hiq": "Haiku",
+    "homeslash": "$HOME/",
     "o llama": "ollama",
     "ol lama": "ollama",
     "open code": "opencode",
@@ -153,6 +157,7 @@ REPLACEMENTS: dict[str, str] = {
     "pcloud": "pclaude",
     "reg-axis": "regexes",
     "regexis": "regexes",
+    "reneh": "rename",
     "selero": "Silero",
     # Command phrases that Parakeet mishears. They apply before the phrases
     # are matched.
