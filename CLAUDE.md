@@ -1,65 +1,76 @@
 # Paraserv
 
-Speech input for CLI agents. File tree, usage, and spoken commands: `README.md`.
+Speech input for CLI agents. Features, usage and spoken commands: `README.md`.
 Module docstrings are accurate; read them before the code.
 
 ## Data Flow
 
-Microphone -> `listener.py` (Silero VAD in `vad.py`) -> `parakeet_server.py`
+Microphone -> `listener.py` (VAD in `vad.py`) -> `parakeet_server.py`
 (transcription) -> inject socket of the newest wrapper -> `pty_agent.py` types
-the text into the CLI's prompt field. `pclaude`, `popencode`, `ppi`, and
-`pollama` are thin entry points that call `pty_agent.run()`.
+the text into the CLI prompt. `pclaude`, `popencode`, `ppi`, and `pollama` call
+`pty_agent.run()`.
 
 ## Gotchas
 
-- `config.py` is gitignored; the listener reloads it on save. A new setting
-  goes into `config.sample.py` and into the declarations in `settings.py`.
-- Changing the value of an existing setting: edit only `config.py`.
-  `config.sample.py` keeps the committed default, unless the user says otherwise.
-- The qtts voice settings exist twice: `pi_tts.ts` and `ollama_tts.py`.
-  Change both.
+- `config.py` is gitignored and reloaded on save. A new setting goes into
+  `config.sample.py` and into the declarations in `settings.py`.
+- To change an existing setting's value, edit only `config.py`. Leave
+  `config.sample.py` alone unless the user asks.
+- The qtts voice settings exist in `pi_tts.ts` and `ollama_tts.py`. Change both.
 - State (sockets, lock files, logs) lives in `~/.cache/paraserv/` on macOS and
-  in `$XDG_RUNTIME_DIR/paraserv/` on Linux. Look there first when debugging.
-- The server keeps running after the last wrapper exits. After editing
-  `parakeet_server.py`, run `.venv/bin/python parakeet_client.py --stop-server`;
-  otherwise the old code keeps running.
+  `$XDG_RUNTIME_DIR/paraserv/` on Linux. Check there first when debugging.
+- The server outlives the last wrapper. After editing `parakeet_server.py`, run
+  `.venv/bin/python parakeet_client.py --stop-server`.
 - Test without voice: `printf 'hello' | nc -U ~/.cache/paraserv/inject-<pid>.sock`.
 
-## Workflow: Adopting Replacement Words
+## Replacement Words
 
-When the user says to adopt words or phrases (speech-to-text fixes), add
-each entry to `REPLACEMENTS` in both `config.sample.py` and `config.py`.
-When the user names a misheard word and says to add or update it, insert
-it directly into the fitting section. Use the "Suggested by AI agents"
-block only for entries you notice yourself.
-Entries are new or already in the "Suggested by AI agents" block:
+`REPLACEMENTS` lives in `config.sample.py` (committed defaults) and `config.py`
+(gitignored).
 
-- Put each entry into the section whose comment fits (fillers, words,
-  command-phrase fixes, slash-command phrases, version numbers). If none
-  fits, ask.
-- Insert it at its sorted position by key, ignoring case, within that
-  section. Do not re-sort other entries.
-- Only for phrases that become slash commands (the "Spoken phrases that become
-  slash commands" section, which also holds the Escape phrases such as "please
-  stop request"): Parakeet sometimes ends the turn with a period. Add the
-  key with and without the trailing period, each as its own entry, with the
-  same value. Do not do this for words, fillers, or version numbers; there
-  the period is irrelevant.
-- Remove an entry from the "Suggested by AI agents" block when it moves.
-- Touch only the entries the user names or dictates. Copy each verbatim,
-  including escape sequences and the trailing comment. Leave all other
-  entries and suggestions as they are.
-- Never commit the "Suggested by AI agents" block. When committing
-  `config.sample.py`, stage only the hunks outside that block; removals
-  from the block stay unstaged.
-- Never stage `config.py` (gitignored).
+### Agent Suggestions on Misheard Words
+
+- When you notice a misheard word with high confidence, append
+  `"heard": "replacement",` (lowercase key) at the end of the "Suggested by AI
+  agents" block in `config.sample.py`. Skip it if the key already exists in
+  either file. This rule covers only suggestions; touch nothing else.
+- Only suggest misheard words you have actually seen in the text. Never guess
+  or invent one.
+- Never commit that block. Stage `config.sample.py` for a commit only when the
+  user asks for one, and leave the block's hunks unstaged.
+
+### Adopting Marked Suggestions
+
+The user adds a trailing ` # <comment>` to each block line to adopt it. The
+comment is an instruction for you; do not copy it.
+
+- Read the comment for its meaning, not its wording. Usually "my config" or
+  "meine config" means `config.py` only, "sample" means `config.sample.py` only,
+  and "both" or "in beide" means both files. Ask if unclear.
+- Only marked lines move. For each one:
+  1. Copy the key and value verbatim, including escape sequences. Drop the
+     comment.
+  2. Check the target file(s) for the key first. If it exists, replace its
+     value and report it.
+  3. Insert it into the section whose heading comment fits (fillers, words,
+     command phrases, slash-command phrases, version numbers). Ask if none fits.
+  4. Insert it at its sorted position by key, ignoring case. Do not re-sort
+     other entries.
+  5. Remove the line from the block in `config.sample.py`, whatever the target.
+- Slash-command phrases only (entries under the slash-command heading): add the
+  key with and without the trailing period, each with the same value, unless the
+  key already ends with a period. Parakeet sometimes ends the turn with a period.
+- Never stage `config.py`.
+- Dictated entries (the user names a misheard word, with no block line): apply
+  steps 2-4 and insert into both files unless told otherwise.
+- When done, report back to the user all specific touched suggestions and into which which file(s) they went.
 
 ## Commands
 
-- `uv sync` sets up `.venv` (Python 3.14).
-- `uv sync` also installs pytest. Run `uv run pytest`; the tests
-  need no microphone, model, or `config.py` (`tests/conftest.py` stubs
-  `settings` from `config.sample.py` and redirects the state directory).
+- `uv sync` sets up `.venv` (Python 3.14) and installs pytest. Run
+  `uv run pytest` after editing `REPLACEMENTS`; the tests need no microphone,
+  model, or `config.py` (`tests/conftest.py` stubs `settings` from
+  `config.sample.py`).
 
 ## Maintenance
 
