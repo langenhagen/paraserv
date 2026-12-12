@@ -24,9 +24,11 @@ Stop the server with:
 # pylint: disable=import-outside-toplevel
 
 import logging
+import os
 import signal
 import socketserver
 import sys
+import time
 import typing
 from collections.abc import Callable
 from contextlib import suppress
@@ -84,34 +86,49 @@ def _resolve_mlx_model_path(repo: str) -> Path:
         return get_model_path(repo)
 
 
-def _load_transcriber(device: str) -> Transcriber:
-    """Load Parakeet for `device` and return a mono float32 audio -> text function."""
+def _load_transcriber(device: str) -> tuple[Transcriber, str, str]:
+    """Load Parakeet for `device`.
+
+    Return the audio -> text function and the device and model labels for
+    logging and status queries.
+    """
     # Import only the selected backend; each takes seconds to load.
     if device == "gpu":
         import mlx.core as mx
         from mlx_audio.stt import load
 
-        logger.info("device: gpu (MLX %s)", mx.default_device())
+        device_label = f"gpu (MLX {mx.default_device()})"
+        logger.info("device: %s", device_label)
         model = load(_resolve_mlx_model_path(MLX_REPO))
-        return lambda audio: (
-            typing.cast("typing.Any", model).generate(mx.array(audio)).text.strip()
-        )
+
+        def transcribe_gpu(audio: np.ndarray) -> str:
+            """Transcribe with the loaded MLX model."""
+            result = typing.cast("typing.Any", model).generate(mx.array(audio))
+            return result.text.strip()
+
+        return transcribe_gpu, device_label, MLX_REPO
 
     import onnx_asr
 
     # Without an explicit provider, onnxruntime on macOS also uses CoreML.
-    logger.info("device: cpu (onnxruntime CPUExecutionProvider)")
+    device_label = "cpu (onnxruntime CPUExecutionProvider)"
+    logger.info("device: %s", device_label)
     # onnx-asr looks in the Hugging Face cache before downloading.
     model = onnx_asr.load_model(
         ONNX_MODEL,
         quantization="int8",
         providers=["CPUExecutionProvider"],
     )
-    return lambda audio: model.recognize(audio, sample_rate=SAMPLE_RATE).strip()
+
+    def transcribe_cpu(audio: np.ndarray) -> str:
+        """Transcribe with the loaded onnx-asr model."""
+        return model.recognize(audio, sample_rate=SAMPLE_RATE).strip()
+
+    return transcribe_cpu, device_label, f"{ONNX_MODEL} (int8)"
 
 
 class TranscribeHandler(socketserver.StreamRequestHandler):
-    """Handle one request: transcribe an audio clip, or stop."""
+    """Handle one request: transcribe an audio clip, report status, or stop."""
 
     def handle(self) -> None:
         """Read the request frame and dispatch on its command."""
@@ -120,6 +137,10 @@ class TranscribeHandler(socketserver.StreamRequestHandler):
         if frame is None:
             return
         request, audio_bytes = frame
+        if request["command"] == "status":
+            logger.info("status requested")
+            send_frame(self.request, server.status_reply())
+            return
         if request["command"] == "stop":
             logger.info("stop requested")
             server.stop_requested = True
@@ -127,6 +148,7 @@ class TranscribeHandler(socketserver.StreamRequestHandler):
             return
         audio = np.frombuffer(audio_bytes, dtype=np.float32)
         text = server.transcribe(audio)
+        server.transcriptions += 1
         logger.info(
             "transcribe: %.1f s -> %d characters",
             len(audio) / SAMPLE_RATE,
@@ -141,11 +163,27 @@ class TranscribeHandler(socketserver.StreamRequestHandler):
 class ParakeetServer(socketserver.UnixStreamServer):
     """Unix socket server that holds the loaded Parakeet model."""
 
-    def __init__(self, transcribe: Transcriber) -> None:
-        """Bind the socket and keep the transcriber for the request handler."""
+    def __init__(self, transcribe: Transcriber, device: str, model: str) -> None:
+        """Bind the socket and keep the transcriber and status details."""
         super().__init__(str(SERVER_SOCKET_PATH), TranscribeHandler)
         self.transcribe = transcribe
+        self.device = device
+        self.model = model
+        self.started_at = time.monotonic()
+        self.transcriptions = 0
         self.stop_requested = False
+
+    def status_reply(self) -> dict[str, object]:
+        """Return a status snapshot for one status query."""
+        return {
+            "type": "status",
+            "pid": os.getpid(),
+            "device": self.device,
+            "model": self.model,
+            "transcriptions": self.transcriptions,
+            "uptime_s": int(time.monotonic() - self.started_at),
+            "log": str(SERVER_LOG_PATH),
+        }
 
 
 def _raise_keyboard_interrupt(_signum: int, _frame: object) -> None:
@@ -168,14 +206,14 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
     logger.info("loading model (log file for started servers: %s)", SERVER_LOG_PATH)
-    transcribe = _load_transcriber(settings.DEVICE)
+    transcribe, device, model = _load_transcriber(settings.DEVICE)
     # Run the model once, so that the first real request is as fast as later ones.
     transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))
 
     # A socket file left over from a crashed server blocks bind(). Holding the
     # lock guarantees that no live server uses it.
     SERVER_SOCKET_PATH.unlink(missing_ok=True)
-    server = ParakeetServer(transcribe)
+    server = ParakeetServer(transcribe, device, model)
     logger.info("ready on %s", SERVER_SOCKET_PATH)
     try:
         while not server.stop_requested:

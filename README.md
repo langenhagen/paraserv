@@ -24,7 +24,7 @@ The project is structured as follows:
 ├── LICENSE                 License definition.
 ├── listener.py             Records the microphone and sends each spoken turn to the newest wrapper.
 ├── ollama_tts.py           Streams Ollama's replies to qtts.
-├── parakeet_client.py      Talks to the server; transcribes a WAV file or stops the server.
+├── parakeet_client.py      Talks to the server; transcribes a WAV file, shows the server's state, or stops the server.
 ├── parakeet_server.py      Loads the Parakeet model once and transcribes audio clips.
 ├── paraserv_protocol.py    Socket locations and the message format.
 ├── pclaude.py              Runs claude with speech input.
@@ -72,6 +72,7 @@ ppi                                                         # run pi with speech
 ppi --continue                                              # all arguments go to pi
 pollama run qwen3.5:9b                                      # run Ollama with speech input
 .venv/bin/python parakeet_client.py x.wav                   # transcribe a 16 kHz mono 16-bit WAV file
+.venv/bin/python parakeet_client.py --status                # show the running server's state
 .venv/bin/python parakeet_client.py --stop-server           # stop the server and free its memory
 printf 'hello' | nc -U ~/.cache/paraserv/inject-<pid>.sock  # type into the newest wrapper without voice
 

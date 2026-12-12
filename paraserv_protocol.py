@@ -11,11 +11,16 @@ Requests (client -> server), one frame per connection:
 
     {"command": "transcribe", "audio_bytes": M} followed by M bytes of mono
     float32 PCM at SAMPLE_RATE
+    {"command": "status"}
     {"command": "stop"}
 
 Responses (server -> client):
 
     to "transcribe": {"type": "text", "text": "..."}
+    to "status": {"type": "status", "pid": 84213,
+                  "device": "gpu (MLX ...)", "model": "...",
+                  "transcriptions": 42, "uptime_s": 900,
+                  "log": ".../parakeet-server.log"}
     to "stop": {"type": "done"}, then the server exits
 
 Each pclaude, popencode, pollama, or ppi process listens on its own inject

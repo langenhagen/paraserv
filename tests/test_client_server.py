@@ -1,5 +1,6 @@
 """Integration tests: parakeet_client against a ParakeetServer with a fake model."""
 
+import os
 import socket
 import sys
 import threading
@@ -10,7 +11,7 @@ import pytest
 
 import parakeet_client
 import parakeet_server
-from paraserv_protocol import SAMPLE_RATE, SERVER_SOCKET_PATH
+from paraserv_protocol import SAMPLE_RATE, SERVER_LOG_PATH, SERVER_SOCKET_PATH
 
 
 def test_import_does_not_load_models():
@@ -23,7 +24,11 @@ def test_import_does_not_load_models():
 @pytest.fixture(name="server")
 def server_fixture():
     """Run a ParakeetServer with a fake transcriber; yield (server, thread)."""
-    srv = parakeet_server.ParakeetServer(lambda audio: f"{len(audio)} samples")
+    srv = parakeet_server.ParakeetServer(
+        lambda audio: f"{len(audio)} samples",
+        "cpu (fake)",
+        "fake-model",
+    )
 
     def loop():
         while not srv.stop_requested:
@@ -59,6 +64,30 @@ def test_transcribe_and_stop(server, capsys):
 def test_stop_server_not_running(capsys):
     """Stop server not running."""
     parakeet_client.stop_server()
+    assert "server is not running" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("server")
+def test_status_reports_server_details(capsys):
+    """Status reports the pid, device, model, count, uptime, and log."""
+    assert parakeet_client.transcribe(np.zeros(10, dtype=np.float32)) == "10 samples"
+
+    parakeet_client.status()
+
+    out = capsys.readouterr().out
+    assert f"server: running (pid {os.getpid()})" in out
+    assert "device: cpu (fake)" in out
+    assert "model: fake-model" in out
+    assert "transcriptions: 1" in out
+    assert "uptime: " in out
+    assert f"log: {SERVER_LOG_PATH}" in out
+
+
+def test_status_server_not_running(capsys):
+    """Status exits with code 1 when no server is running."""
+    with pytest.raises(SystemExit) as exit_info:
+        parakeet_client.status()
+    assert exit_info.value.code == 1
     assert "server is not running" in capsys.readouterr().err
 
 

@@ -2,14 +2,16 @@
 """Parakeet speech-to-text client that talks to a running parakeet_server.py.
 
 The microphone listener imports transcribe() from here. As a command, it
-transcribes a WAV file or stops the server. Starts the server in the
-background if it is not running; the server then keeps running after this
-client exits. The server is never restarted automatically after a failure.
+transcribes a WAV file, shows the server's state, or stops the server. Starts
+the server in the background if it is not running; the server then keeps
+running after this client exits. The server is never restarted automatically
+after a failure.
 
 Usage:
 
     parakeet_client.py FILE.wav        print the transcript of a 16 kHz mono
                                        16-bit WAV file
+    parakeet_client.py --status        show the running server's state
     parakeet_client.py --stop-server   stop the running server, freeing its memory
     parakeet_client.py --help          show help
 """
@@ -24,6 +26,7 @@ import time
 import wave
 from contextlib import suppress
 from pathlib import Path
+from typing import NoReturn
 
 import numpy as np
 
@@ -41,6 +44,9 @@ SERVER_SCRIPT = Path(__file__).resolve().parent / "parakeet_server.py"
 # First start downloads the model if it is not cached yet.
 STARTUP_TIMEOUT_S = 600
 STARTUP_POLL_INTERVAL_S = 0.1
+# A status query waits for a transcription in progress; the server handles one
+# request at a time.
+STATUS_REPLY_TIMEOUT_S = 30
 
 
 def _connect() -> socket.socket:
@@ -105,6 +111,64 @@ def stop_server() -> None:
     print("paraserv: server stopped", file=sys.stderr)
 
 
+def _format_uptime(seconds: int) -> str:
+    """Return an uptime in seconds as days, hours, minutes, and seconds."""
+    minutes, sec = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    parts = []
+    if days:
+        parts.append(f"{days}d")
+    if hours:
+        parts.append(f"{hours}h")
+    if minutes:
+        parts.append(f"{minutes}m")
+    if sec or not parts:
+        parts.append(f"{sec}s")
+    return " ".join(parts)
+
+
+def _fail_status(message: str) -> NoReturn:
+    """Print a status error and exit with code 1."""
+    print(message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def status() -> None:
+    """Print the running server's state; exit 1 if it cannot be queried."""
+    try:
+        sock = _connect()
+    except FileNotFoundError, ConnectionRefusedError:
+        _fail_status("paraserv: server is not running")
+
+    with sock, sock.makefile("rb") as rfile:
+        sock.settimeout(STATUS_REPLY_TIMEOUT_S)
+        try:
+            send_frame(sock, {"command": "status"})
+            frame = read_frame(rfile)
+        except TimeoutError:
+            _fail_status(
+                f"paraserv: no status reply from the server in "
+                f"{STATUS_REPLY_TIMEOUT_S} s, see {SERVER_LOG_PATH}",
+            )
+        except (OSError, ValueError) as error:
+            _fail_status(f"paraserv: bad status reply from the server: {error}")
+        if frame is None:
+            _fail_status(
+                f"paraserv: server hung up before its status reply, "
+                f"see {SERVER_LOG_PATH}",
+            )
+        header = frame[0]
+        if header["type"] != "status":
+            _fail_status(f"paraserv: unexpected status reply: {header['type']}")
+        print(f"server: running (pid {header['pid']})")
+        print(f"device: {header['device']}")
+        print(f"model: {header['model']}")
+        print(f"transcriptions: {header['transcriptions']}")
+        print(f"uptime: {_format_uptime(header['uptime_s'])}")
+        print(f"log: {header['log']}")
+
+
 def read_wav(path: str) -> np.ndarray:
     """Return a 16 kHz mono 16-bit WAV file as float32 samples in [-1, 1]."""
     with wave.open(path, "rb") as wav:
@@ -119,11 +183,16 @@ def read_wav(path: str) -> np.ndarray:
 
 
 def main() -> None:
-    """Transcribe a WAV file, or stop the server."""
+    """Transcribe a WAV file, show the server's state, or stop the server."""
     parser = argparse.ArgumentParser(
         description="Transcribe speech with the background Parakeet server.",
     )
     parser.add_argument("file", nargs="?", help="16 kHz mono 16-bit WAV file")
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="show the running Parakeet server's state and exit",
+    )
     parser.add_argument(
         "--stop-server",
         action="store_true",
@@ -131,7 +200,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.stop_server:
+    if args.status:
+        status()
+    elif args.stop_server:
         stop_server()
     elif args.file:
         print(transcribe(read_wav(args.file)))
