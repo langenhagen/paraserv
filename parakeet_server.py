@@ -2,8 +2,10 @@
 """Keep the Parakeet speech-to-text model loaded and transcribe audio clips.
 
 Loads NVIDIA Parakeet TDT 0.6B v3 once, then serves requests on a Unix domain
-socket, one at a time. See paraserv_protocol.py for the socket location and
-the message format, and settings.DEVICE for the backend.
+socket with asyncio. Transcriptions run one at a time in a worker thread, so
+status and stop requests are answered while the model is busy. See
+paraserv_protocol.py for the socket location and the message format, and
+settings.DEVICE for the backend.
 
 A lock file ensures that at most one server per user runs. A second server
 exits with code 0 right away, without loading the model.
@@ -23,17 +25,17 @@ Stop the server with:
 # ruff: noqa: PLC0415
 # pylint: disable=import-outside-toplevel
 
+import asyncio
 import logging
 import os
 import signal
-import socketserver
 import sys
 import time
 import typing
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
-from typing import cast
 
 import numpy as np
 
@@ -44,9 +46,9 @@ from paraserv_protocol import (
     SERVER_LOG_PATH,
     SERVER_SOCKET_PATH,
     acquire_single_instance_lock,
+    encode_frame,
     ensure_state_dir,
-    read_frame,
-    send_frame,
+    read_frame_async,
 )
 
 MLX_REPO = "mlx-community/parakeet-tdt-0.6b-v3"
@@ -127,51 +129,95 @@ def _load_transcriber(device: str) -> tuple[Transcriber, str, str]:
     return transcribe_cpu, device_label, f"{ONNX_MODEL} (int8)"
 
 
-class TranscribeHandler(socketserver.StreamRequestHandler):
-    """Handle one request: transcribe an audio clip, report status, or stop."""
+class ParakeetServer:
+    """Unix socket server that holds the loaded Parakeet model.
 
-    def handle(self) -> None:
-        """Read the request frame and dispatch on its command."""
-        server = cast("ParakeetServer", self.server)
-        frame = read_frame(self.rfile)
+    Transcriptions run one at a time in a worker thread, so the event loop
+    answers status and stop requests while the model is busy.
+    """
+
+    def __init__(self, transcribe: Transcriber, device: str, model: str) -> None:
+        """Keep the transcriber and status details; bind later with serve()."""
+        self.transcribe = transcribe
+        self.device = device
+        self.model = model
+        self.started_at = time.monotonic()
+        self.transcriptions = 0
+        self.stop_event = asyncio.Event()
+        self._executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="transcribe",
+        )
+
+    @staticmethod
+    async def _reply(
+        writer: asyncio.StreamWriter,
+        header: dict[str, object],
+    ) -> None:
+        """Send one reply frame."""
+        writer.write(encode_frame(header))
+        await writer.drain()
+
+    async def _dispatch(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        """Dispatch on the command of the request frame."""
+        frame = await read_frame_async(reader)
         if frame is None:
             return
         request, audio_bytes = frame
         if request["command"] == "status":
             logger.info("status requested")
-            send_frame(self.request, server.status_reply())
+            await self._reply(writer, self.status_reply())
             return
         if request["command"] == "stop":
             logger.info("stop requested")
-            server.stop_requested = True
-            send_frame(self.request, {"type": "done"})
+            await self._reply(writer, {"type": "done"})
+            self.stop_event.set()
             return
         audio = np.frombuffer(audio_bytes, dtype=np.float32)
-        text = server.transcribe(audio)
-        server.transcriptions += 1
+        text = await asyncio.get_running_loop().run_in_executor(
+            self._executor,
+            self.transcribe,
+            audio,
+        )
+        self.transcriptions += 1
         logger.info(
             "transcribe: %.1f s -> %d characters",
             len(audio) / SAMPLE_RATE,
             len(text),
         )
         try:
-            send_frame(self.request, {"type": "text", "text": text})
+            await self._reply(writer, {"type": "text", "text": text})
         except BrokenPipeError, ConnectionResetError:
             logger.info("client disconnected before the transcript was sent")
 
+    async def _handle(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        """Read one request frame, answer it, and close the connection."""
+        try:
+            await self._dispatch(reader, writer)
+        finally:
+            writer.close()
+            with suppress(ConnectionError):
+                await writer.wait_closed()
 
-class ParakeetServer(socketserver.UnixStreamServer):
-    """Unix socket server that holds the loaded Parakeet model."""
-
-    def __init__(self, transcribe: Transcriber, device: str, model: str) -> None:
-        """Bind the socket and keep the transcriber and status details."""
-        super().__init__(str(SERVER_SOCKET_PATH), TranscribeHandler)
-        self.transcribe = transcribe
-        self.device = device
-        self.model = model
-        self.started_at = time.monotonic()
-        self.transcriptions = 0
-        self.stop_requested = False
+    async def serve(self, on_ready: Callable[[], None]) -> None:
+        """Bind the socket, call on_ready, and serve until a stop request."""
+        listener = await asyncio.start_unix_server(
+            self._handle,
+            path=str(SERVER_SOCKET_PATH),
+        )
+        on_ready()
+        await self.stop_event.wait()
+        listener.close()
+        await listener.wait_closed()
+        self._executor.shutdown(wait=False)
 
     def status_reply(self) -> dict[str, object]:
         """Return a status snapshot for one status query."""
@@ -189,6 +235,15 @@ class ParakeetServer(socketserver.UnixStreamServer):
 def _raise_keyboard_interrupt(_signum: int, _frame: object) -> None:
     """Turn SIGTERM into the same clean shutdown path as Ctrl-C."""
     raise KeyboardInterrupt
+
+
+async def _serve(transcribe: Transcriber, device: str, model: str) -> None:
+    """Serve requests until a stop request, SIGTERM, or Ctrl-C."""
+    server = ParakeetServer(transcribe, device, model)
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(signum, server.stop_event.set)
+    await server.serve(lambda: logger.info("ready on %s", SERVER_SOCKET_PATH))
 
 
 def main() -> None:
@@ -213,15 +268,9 @@ def main() -> None:
     # A socket file left over from a crashed server blocks bind(). Holding the
     # lock guarantees that no live server uses it.
     SERVER_SOCKET_PATH.unlink(missing_ok=True)
-    server = ParakeetServer(transcribe, device, model)
-    logger.info("ready on %s", SERVER_SOCKET_PATH)
     try:
-        while not server.stop_requested:
-            server.handle_request()
-    except KeyboardInterrupt:
-        logger.info("interrupted")
+        asyncio.run(_serve(transcribe, device, model))
     finally:
-        server.server_close()
         SERVER_SOCKET_PATH.unlink(missing_ok=True)
         lock_file.close()
         logger.info("stopped")

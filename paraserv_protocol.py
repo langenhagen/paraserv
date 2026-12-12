@@ -23,6 +23,9 @@ Responses (server -> client):
                   "log": ".../parakeet-server.log"}
     to "stop": {"type": "done"}, then the server exits
 
+The server reads frames with read_frame_async and encodes replies with
+encode_frame; clients use the blocking read_frame and send_frame.
+
 Each pclaude, popencode, pollama, or ppi process listens on its own inject
 socket, STATE_DIR/inject-<pid>.sock. It types the raw UTF-8 bytes of every
 connection into the wrapped CLI's prompt field; "\r" submits.
@@ -33,6 +36,7 @@ that wrapper's marker; the listener marks the active wrapper when it hears
 settings.PAUSE_PHRASE.
 """
 
+import asyncio
 import fcntl
 import json
 import os
@@ -125,19 +129,29 @@ def spawn_detached(script: Path, log_path: Path) -> subprocess.Popen[bytes]:
         )
 
 
-def send_frame(sock: socket.socket, header: dict[str, Any], audio: bytes = b"") -> None:
-    """Send one frame with the given JSON header and optional audio payload."""
+def encode_frame(header: dict[str, Any], audio: bytes = b"") -> bytes:
+    """Return one frame with the given JSON header and optional audio payload."""
     if audio:
         header = header | {"audio_bytes": len(audio)}
     header_bytes = json.dumps(header).encode()
-    sock.sendall(HEADER_LENGTH.pack(len(header_bytes)) + header_bytes + audio)
+    return HEADER_LENGTH.pack(len(header_bytes)) + header_bytes + audio
+
+
+def send_frame(sock: socket.socket, header: dict[str, Any], audio: bytes = b"") -> None:
+    """Send one frame with the given JSON header and optional audio payload."""
+    sock.sendall(encode_frame(header, audio))
+
+
+def _mid_frame_error(received: int, expected_length: int) -> ConnectionError:
+    """Return the error for a connection that ended in the middle of a frame."""
+    msg = f"connection closed mid-frame ({received} of {expected_length} bytes)"
+    return ConnectionError(msg)
 
 
 def _exactly(data: bytes, expected_length: int) -> bytes:
     """Return data, or raise if the connection ended in the middle of a frame."""
     if len(data) != expected_length:
-        msg = f"connection closed mid-frame ({len(data)} of {expected_length} bytes)"
-        raise ConnectionError(msg)
+        raise _mid_frame_error(len(data), expected_length)
     return data
 
 
@@ -152,4 +166,29 @@ def read_frame(rfile: io.BufferedIOBase) -> tuple[dict[str, Any], bytes] | None:
     header = json.loads(_exactly(rfile.read(header_length), header_length))
     audio_length = header.get("audio_bytes", 0)
     audio = _exactly(rfile.read(audio_length), audio_length) if audio_length else b""
+    return header, audio
+
+
+async def _read_exactly_async(reader: asyncio.StreamReader, length: int) -> bytes:
+    """Read exactly length bytes; raise if the connection ended before that."""
+    try:
+        return await reader.readexactly(length)
+    except asyncio.IncompleteReadError as error:
+        raise _mid_frame_error(len(error.partial), length) from error
+
+
+async def read_frame_async(
+    reader: asyncio.StreamReader,
+) -> tuple[dict[str, Any], bytes] | None:
+    """Read one frame like read_frame, for asyncio streams."""
+    try:
+        length_bytes = await reader.readexactly(HEADER_LENGTH.size)
+    except asyncio.IncompleteReadError as error:
+        if not error.partial:
+            return None
+        raise _mid_frame_error(len(error.partial), HEADER_LENGTH.size) from error
+    (header_length,) = HEADER_LENGTH.unpack(length_bytes)
+    header = json.loads(await _read_exactly_async(reader, header_length))
+    audio_length = header.get("audio_bytes", 0)
+    audio = await _read_exactly_async(reader, audio_length) if audio_length else b""
     return header, audio

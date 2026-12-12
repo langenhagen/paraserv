@@ -44,9 +44,8 @@ SERVER_SCRIPT = Path(__file__).resolve().parent / "parakeet_server.py"
 # First start downloads the model if it is not cached yet.
 STARTUP_TIMEOUT_S = 600
 STARTUP_POLL_INTERVAL_S = 0.1
-# A status query waits for a transcription in progress; the server handles one
-# request at a time.
-STATUS_REPLY_TIMEOUT_S = 30
+# The server answers a status query even while it transcribes.
+STATUS_REPLY_TIMEOUT_S = 5
 
 
 def _connect() -> socket.socket:

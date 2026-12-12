@@ -1,5 +1,6 @@
 """Integration tests: parakeet_client against a ParakeetServer with a fake model."""
 
+import asyncio
 import os
 import socket
 import sys
@@ -21,29 +22,30 @@ def test_import_does_not_load_models():
     assert "onnx_asr" not in sys.modules
 
 
+def _start_server(transcribe):
+    """Run a ParakeetServer in a thread once its socket is bound.
+
+    Return (server, thread).
+    """
+    srv = parakeet_server.ParakeetServer(transcribe, "cpu (fake)", "fake-model")
+    ready = threading.Event()
+    thread = threading.Thread(
+        target=lambda: asyncio.run(srv.serve(ready.set)),
+        daemon=True,
+    )
+    thread.start()
+    assert ready.wait(timeout=5)
+    return srv, thread
+
+
 @pytest.fixture(name="server")
 def server_fixture():
     """Run a ParakeetServer with a fake transcriber; yield (server, thread)."""
-    srv = parakeet_server.ParakeetServer(
-        lambda audio: f"{len(audio)} samples",
-        "cpu (fake)",
-        "fake-model",
-    )
-
-    def loop():
-        while not srv.stop_requested:
-            srv.handle_request()
-
-    thread = threading.Thread(target=loop, daemon=True)
-    thread.start()
+    srv, thread = _start_server(lambda audio: f"{len(audio)} samples")
     yield srv, thread
-    if thread.is_alive():  # test did not stop it: unblock handle_request
-        srv.stop_requested = True
-        with socket.socket(socket.AF_UNIX) as sock:
-            sock.settimeout(2)
-            sock.connect(str(SERVER_SOCKET_PATH))
+    if thread.is_alive():  # test did not stop it
+        parakeet_client.stop_server()
         thread.join(timeout=5)
-    srv.server_close()
 
 
 def test_transcribe_and_stop(server, capsys):
@@ -57,7 +59,7 @@ def test_transcribe_and_stop(server, capsys):
     parakeet_client.stop_server()
     thread.join(timeout=5)
     assert not thread.is_alive()
-    assert srv.stop_requested
+    assert srv.stop_event.is_set()
     assert "server stopped" in capsys.readouterr().err
 
 
@@ -127,3 +129,27 @@ def test_read_wav_wrong_format(tmp_path):
     _write_wav(path, 44100, 1, np.zeros(10))
     with pytest.raises(SystemExit):
         parakeet_client.read_wav(str(path))
+
+
+def test_status_answers_while_transcribing(capsys):
+    """Status returns at once while a transcription is still running."""
+    release = threading.Event()
+    srv, thread = _start_server(lambda audio: release.wait() and "slow")
+    transcript = []
+    client = threading.Thread(
+        target=lambda: transcript.append(
+            parakeet_client.transcribe(np.zeros(10, dtype=np.float32)),
+        ),
+    )
+    client.start()
+    try:
+        parakeet_client.status()
+        assert "transcriptions: 0" in capsys.readouterr().out
+        assert not transcript
+    finally:
+        release.set()
+        client.join(timeout=5)
+    assert transcript == ["slow"]
+    parakeet_client.stop_server()
+    thread.join(timeout=5)
+    assert srv.stop_event.is_set()
