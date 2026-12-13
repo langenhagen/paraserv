@@ -110,6 +110,9 @@ ESC: str = "\x1b"
 # Listener setting. Replace phrases in each turn before it is typed, as
 # "heard": "replacement". Whole words, any case, all languages. Longest first,
 # shorter entries even fix longer ones' output, but not vice versa. "" deletes.
+# Replacements apply before SUBMIT_KEYWORD, HOLD_PHRASE, CLEAR_PHRASE and the
+# spoken commands are matched, so an entry can turn a misheard word into one
+# of them, e.g. "rodger": "roger".
 REPLACEMENTS: dict[str, str] = {
     # Fillers.
     "hmm": "",
@@ -124,15 +127,18 @@ REPLACEMENTS: dict[str, str] = {
     "Claudem D-File": "CLAUDE.md file",
     "cloud code": "Claude Code",
     "cloud conversation": "Claude conversation",
+    "cloud file": "CLAUDE.md",
     "cloud haiku": "Claude Haiku",
     "cloud hiq": "Claude Haiku",
     "Cloud in die Fall": "CLAUDE.md file",
     "cloud md": "CLAUDE.md",
     "cloud opus": "Claude Opus",
     "cloud sonnet": "Claude Sonnet",
+    "cloudfile": "CLAUDE.md",
     "clot MD": "CLAUDE.md",
     "dldr": "tldr",
     "dot files": "dotfiles",
+    "edith": "edit",
     "gitcommit": "git commit",
     "hiq": "Haiku",
     "homeslash": "$HOME/",
@@ -160,6 +166,8 @@ REPLACEMENTS: dict[str, str] = {
     "paraserve": "paraserv",
     "parasurf": "paraserv",
     "pcloud": "pclaude",
+    "plugets": "plugins",
+    "pluggets": "plugins",
     "reg-axis": "regexes",
     "regexis": "regexes",
     "reneh": "rename",
@@ -168,6 +176,11 @@ REPLACEMENTS: dict[str, str] = {
     # are matched.
     "clear massage": "clear message",
     "ClearMessage": "clear message",
+    # Command phrases that Parakeet mishears. They apply before the phrases
+    # are matched.
+    "holdet": "hold it",
+    "holt it": "hold it",
+    "holtet": "hold it",
     # Spoken phrases that become slash commands.
     "please clear session": "/clear",
     "please clear session.": "/clear",
