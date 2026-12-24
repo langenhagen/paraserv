@@ -21,15 +21,12 @@ from paraserv_protocol import STATE_DIR, ensure_state_dir
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-VOICE_PATH = Path.home() / "Dev/barn-claude-jarvis/voices/anna/reference.wav"
 QTTS_COMMAND: Sequence[str] = (
     "qtts",
     "--temperature",
     "1.6",
     "--prebuffer",
     "0",
-    "--voice",
-    str(VOICE_PATH),
 )
 STOP_PLAYBACK_COMMAND: Sequence[str] = ("qtts", "--stop-playback")
 STOP_PLAYBACK_TIMEOUT_S = 5.0

@@ -13,17 +13,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-const voicePath = path.join(
-    os.homedir(),
-    "Dev/barn-claude-jarvis/voices/anna/reference.wav",
-);
 const qttsArgs = [
     "--temperature",
     "1.6",
     "--prebuffer",
     "0",
-    "--voice",
-    voicePath,
 ];
 const runtimeDir = process.env.XDG_RUNTIME_DIR;
 const stateDir = runtimeDir
