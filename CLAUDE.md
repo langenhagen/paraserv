@@ -23,6 +23,19 @@ the text into the CLI prompt. `pclaude`, `popencode`, `ppi`, and `pollama` call
   `.venv/bin/python parakeet_client.py --stop-server`.
 - Test without voice: `printf 'hello' | nc -U ~/.cache/paraserv/inject-<pid>.sock`.
 
+## Config Locations
+
+- Speech input (all four): `config.py`; template `config.sample.py`, keys in
+  `settings.py`.
+- `pclaude` voice: `~/.claude/settings.json` (plugin) ->
+  `~/Dev/barn-claude-jarvis/config.sh` (`voice_name`), samples in
+  `~/Dev/barn-claude-jarvis/voices/`.
+- `popencode` voice: `~/.config/opencode/opencode.json` (plugin) ->
+  `~/Dev/barn-opencode-jarvis/config.sh` (`voice_name`), samples in
+  `~/Dev/barn-claude-jarvis/voices/`.
+- `ppi` voice: `pi_tts.ts` (pi extension loaded via `pi -e`, not a config file).
+- `pollama` voice: `ollama_tts.py` (`QTTS_COMMAND`).
+
 ## Replacement Words
 
 `REPLACEMENTS` lives in `config.sample.py` (committed defaults) and `config.py`
@@ -63,7 +76,8 @@ comment is an instruction for you; do not copy it.
 - Never stage `config.py`.
 - Dictated entries (the user names a misheard word, with no block line): apply
   steps 2-4 and insert into both files unless told otherwise.
-- When done, report back to the user all specific touched suggestions and into which which file(s) they went.
+- When done, report back to the user all specific touched suggestions and into
+  which file(s) they went.
 
 ## Commands
 
