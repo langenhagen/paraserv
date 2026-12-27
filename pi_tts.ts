@@ -15,7 +15,7 @@ import * as path from "node:path";
 
 const qttsArgs = [
     "--temperature",
-    "1.6",
+    "1.3",
     "--prebuffer",
     "0",
 ];
