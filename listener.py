@@ -43,6 +43,9 @@ of typing the phrase.
 pclaude, popencode, pollama, and ppi start the listener detached. A lock file
 ensures that at most one listener per user runs, so sessions of these wrappers
 share one microphone. The listener exits once no wrapper is running.
+If closing the microphone stream hangs, for example in a Core Audio deadlock
+when the default input device changes at that moment, the listener force-exits
+after STREAM_CLOSE_TIMEOUT_S so that it does not keep the microphone open.
 
 Usage:
 
@@ -50,6 +53,7 @@ Usage:
 """
 
 import logging
+import os
 import re
 import shutil
 import socket
@@ -57,7 +61,8 @@ import subprocess  # nosec B404
 import sys
 import threading
 import time
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import numpy as np
@@ -78,6 +83,9 @@ from vad import SpeechSegmenter
 
 # Check this often whether any wrapper still runs.
 SESSION_CHECK_INTERVAL_S = 2.0
+
+# Force-exit if closing the microphone stream takes longer than this.
+STREAM_CLOSE_TIMEOUT_S = 5.0
 
 # Check this often whether config.py changed.
 FILE_CHECK_INTERVAL_S = 5.0
@@ -312,6 +320,32 @@ def _require_wrapper() -> None:
     sock.close()
 
 
+def _force_exit() -> None:
+    """Exit without cleanup; the kernel releases the microphone and the lock."""
+    logger.error(
+        "closing the microphone stream hung for %.0f s; force-exiting",
+        STREAM_CLOSE_TIMEOUT_S,
+    )
+    logging.shutdown()
+    os._exit(1)
+
+
+@contextmanager
+def _force_exit_if_close_hangs() -> Iterator[None]:
+    """On leaving, start a timer that force-exits unless the process ends first.
+
+    Put it after sd.InputStream in the same with statement: it exits first, so
+    the timer runs while the stream closes. Core Audio can deadlock in that
+    close, observed when the default input device changed at the same moment.
+    """
+    try:
+        yield
+    finally:
+        timer = threading.Timer(STREAM_CLOSE_TIMEOUT_S, _force_exit)
+        timer.daemon = True
+        timer.start()
+
+
 def listen() -> None:
     """Record, segment, transcribe, and inject until no wrapper runs anymore."""
     try:
@@ -356,11 +390,14 @@ def _listen() -> None:
         partial_shown = ""
         partial_checked_samples = 0
 
-    with sd.InputStream(
-        samplerate=SAMPLE_RATE,
-        channels=1,
-        dtype="float32",
-        callback=callback,
+    with (
+        sd.InputStream(
+            samplerate=SAMPLE_RATE,
+            channels=1,
+            dtype="float32",
+            callback=callback,
+        ),
+        _force_exit_if_close_hangs(),
     ):
         logger.info("listening")
         next_session_check = time.monotonic() + SESSION_CHECK_INTERVAL_S
